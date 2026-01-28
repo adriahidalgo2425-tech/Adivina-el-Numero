@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Adivina el Número</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: linear-gradient(135deg, #1e3c72, #2a5298);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+    }
+    .card {
+      background: rgba(255,255,255,0.15);
+      backdrop-filter: blur(10px);
+      padding: 2rem;
+      border-radius: 18px;
+      width: 440px;
+      text-align: center;
+      box-shadow: 0 15px 40px rgba(0,0,0,0.35);
+      animation: pop 0.4s ease;
+    }
+    @keyframes pop { from { transform: scale(0.95); opacity: 0 } to { transform: scale(1); opacity: 1 } }
+    h1 { margin-bottom: 1rem; }
+    select, input, button {
+      width: 100%;
+      padding: 0.6rem;
+      margin-bottom: 0.6rem;
+      border-radius: 10px;
+      border: none;
+      font-size: 1rem;
+    }
+    button { cursor: pointer; }
+    .hidden { display: none; }
+    .msg { margin-top: 0.6rem; font-weight: bold; }
+    .stats { font-size: 0.9rem; margin-bottom: 0.5rem; }
+    .record { font-size: 0.85rem; opacity: 0.9; }
+    .win { animation: win 0.8s ease; }
+    @keyframes win { 0%{transform:scale(1)} 50%{transform:scale(1.1)} 100%{transform:scale(1)} }
+  </style>
+</head>
+<body>
+
+<div class="card" id="startScreen">
+  <h1>Adivina el Número</h1>
+  <p>Elige tu modo de juego</p>
+
+  <select id="rangeMode"></select>
+  <select id="timeMode"></select>
+  <input type="number" id="customTime" class="hidden" placeholder="Tiempo en segundos" min="1" max="6000" />
+  <select id="gameMode"></select>
+  <select id="botLevelSelect" class="hidden"></select>
+
+  <div class="record" id="previewRecord">🏆 Récord: --</div>
+  <button id="startButton">▶️ Jugar</button>
+  <button id="tableButton">🏆 Ver récords</button>
+</div>
+
+<div class="card hidden" id="tableScreen">
+  <h1>🏆 Récords</h1>
+  <div id="recordTable"></div>
+  <button id="backButton1">⬅️ Volver</button>
+</div>
+
+<div class="card hidden" id="gameScreen">
+  <h1>🎯 Adivina el Número</h1>
+  <div class="stats">⏱️ <span id="timeEl">∞</span> | 🤖 Bot: <span id="botStatus">--</span> | 🤖 Intentos bot: <span id="botAttemptsEl">0</span></div>
+  <input type="number" id="guess" placeholder="Tu número" />
+  <button id="guessButton">Probar</button>
+  <div class="msg" id="msg"></div>
+  <button id="backButton2">⬅️ Menú</button>
+</div>
+
+<script>
+// Variables de estado
+let max, secret, time, timer;
+let attempts = 0, botAttempts = 0;
+let botMin, botMax;
+let playBot = false;
+let botDifficulty = 'easy';
+
+// Referencias DOM
+const rangeMode = document.getElementById('rangeMode');
+const timeMode = document.getElementById('timeMode');
+const customTime = document.getElementById('customTime');
+const gameMode = document.getElementById('gameMode');
+const botLevelSelect = document.getElementById('botLevelSelect');
+const previewRecord = document.getElementById('previewRecord');
+const startScreen = document.getElementById('startScreen');
+const gameScreen = document.getElementById('gameScreen');
+const tableScreen = document.getElementById('tableScreen');
+const msg = document.getElementById('msg');
+const timeEl = document.getElementById('timeEl');
+const botAttemptsEl = document.getElementById('botAttemptsEl');
+const botStatus = document.getElementById('botStatus');
+const startButton = document.getElementById('startButton');
+const tableButton = document.getElementById('tableButton');
+const backButton1 = document.getElementById('backButton1');
+const backButton2 = document.getElementById('backButton2');
+const guessButton = document.getElementById('guessButton');
+
+const ranges = [[100,'Clásico'],[10,'Corto'],[1000,'Suerte'],[1000000,'Adivino']];
+const times = [[0,'♾️ Sin tiempo'],[30,'30s'],[60,'1 Min'],['custom','Personalizado']];
+
+function fillSelects() {
+  rangeMode.innerHTML = ranges.map(r=>`<option value="${r[0]}">${r[1]} (1-${r[0]})</option>`).join('');
+  timeMode.innerHTML = times.map(t=>`<option value="${t[0]}">${t[1]}</option>`).join('');
+  gameMode.innerHTML = `<option value="solo">🎯 Solo</option><option value="bot">🤖 Contra Bot</option>`;
+  botLevelSelect.innerHTML = `<option value="easy">😴 Fácil</option><option value="medium">😐 Medio</option><option value="hard">😈 Difícil</option>`;
+}
+fillSelects();
+
+function updatePreviewRecord() {
+  const t = timeMode.value === 'custom' ? (customTime.value || 'custom') : timeMode.value;
+  const key = `record_${rangeMode.value}_${t}`;
+  previewRecord.textContent = '🏆 Récord: ' + (localStorage.getItem(key) || '--');
+}
+
+rangeMode.addEventListener('change', updatePreviewRecord);
+timeMode.addEventListener('change', () => {
+  customTime.classList.toggle('hidden', timeMode.value !== 'custom');
+  updatePreviewRecord();
+});
+customTime.addEventListener('input', updatePreviewRecord);
+gameMode.addEventListener('change', () => {
+  botLevelSelect.classList.toggle('hidden', gameMode.value !== 'bot');
+});
+
+window.startGame = function() {
+  customTime.style.border = 'none';
+  msg.textContent = '';
+
+  if (timeMode.value === 'custom') {
+    if (!customTime.value || Number(customTime.value) < 1) {
+      customTime.classList.remove('hidden');
+      customTime.style.border = '2px solid #ff4d4d';
+      msg.textContent = '⚠️ Error: introduce un tiempo válido';
+      return;
+    }
+  }
+
+  max = Number(rangeMode.value);
+  time = timeMode.value === 'custom' ? Number(customTime.value) : Number(timeMode.value);
+  playBot = gameMode.value === 'bot';
+  botDifficulty = playBot ? botLevelSelect.value : 'easy';
+
+  secret = Math.floor(Math.random() * max) + 1;
+  attempts = 0;
+  botAttempts = 0;
+  botMin = 1;
+  botMax = max;
+
+  startScreen.classList.add('hidden');
+  tableScreen.classList.add('hidden');
+  gameScreen.classList.remove('hidden');
+
+  msg.textContent = 'Intentos: 0';
+  botAttemptsEl.textContent = '0';
+  botStatus.textContent = '--';
+
+  clearInterval(timer);
+  timeEl.textContent = time > 0 ? time : '∞';
+  if (time > 0) {
+    timer = setInterval(() => {
+      time--;
+      timeEl.textContent = time;
+      if (time === 0) endGame('⏰ Tiempo agotado');
+    }, 1000);
+  }
+};
+
+window.checkGuess = function() {
+  const v = Number(document.getElementById('guess').value);
+  if (!v || v < 1 || v > max) return;
+
+  attempts++;
+
+  if (v === secret) {
+    const key = `record_${max}_${timeMode.value === 'custom' ? customTime.value : timeMode.value}`;
+    const old = localStorage.getItem(key);
+    const isRecord = !old || attempts < Number(old);
+    if (isRecord) localStorage.setItem(key, attempts);
+    if (isRecord) gameScreen.classList.add('win');
+    endGame(`🎉 Ganaste en ${attempts} intentos | Bot: ${botAttempts}`);
+    sendOnlineScore(attempts);
+  } else {
+    msg.textContent = `Intentos: ${attempts} | ${v < secret ? '⬆️ Muy bajo' : '⬇️ Muy alto'}`;
+  }
+
+  document.getElementById('guess').value = '';
+  if (playBot) botTurn();
+};
+
+window.botTurn = function() {
+  setTimeout(() => {
+    botAttempts++;
+    let g;
+    if (botDifficulty === 'easy') g = Math.floor(Math.random() * max) + 1;
+    else if (botDifficulty === 'medium') g = Math.floor((botMin + botMax) / 2 + (Math.random() * 20 - 10));
+    else g = Math.floor((botMin + botMax) / 2);
+
+    g = Math.max(1, Math.min(max, g));
+    botAttemptsEl.textContent = botAttempts;
+    botStatus.textContent = g;
+
+    if (g === secret) endGame('🤖 El bot ganó');
+    else if (g < secret) botMin = g + 1;
+    else botMax = g - 1;
+  }, 600);
+};
+
+window.endGame = function(text) {
+  clearInterval(timer);
+  msg.textContent = text;
+  playBot = false;
+};
+
+window.backToMenu = function() {
+  clearInterval(timer);
+  gameScreen.classList.add('hidden');
+  tableScreen.classList.add('hidden');
+  startScreen.classList.remove('hidden');
+  updatePreviewRecord();
+};
+
+window.showTable = function() {
+  let html = '';
+  Object.keys(localStorage)
+    .filter(k => k.startsWith('record_'))
+    .forEach(k => html += `<div>${k.replace('record_','')} → ${localStorage[k]} intentos</div>`);
+  document.getElementById('recordTable').innerHTML = html || 'Sin récords aún';
+  startScreen.classList.add('hidden');
+  tableScreen.classList.remove('hidden');
+};
+
+window.sendOnlineScore = function(attempts) {
+  console.log('Enviando puntuación online:', attempts);
+};
+
+startButton.addEventListener('click', startGame);
+guessButton.addEventListener('click', checkGuess);
+tableButton.addEventListener('click', showTable);
+backButton1.addEventListener('click', backToMenu);
+backButton2.addEventListener('click', backToMenu);
+</script>
+</body>
+</html>
